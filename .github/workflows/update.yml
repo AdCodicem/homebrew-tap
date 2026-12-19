@@ -1,0 +1,153 @@
+name: update
+
+# Keeps Formula/adpdf.rb on the AdCodicem.Pdf release it follows: the latest stable release once one exists, the latest
+# preview before that. Each day, and on demand, it downloads the release's executables and notices and checks each one
+# against the build provenance attestation the release carries. It then renders the formula, installs and tests it on
+# macOS Arm64 and Linux x64, and commits it to main. Nothing is committed unless every step passes.
+on:
+  schedule:
+    - cron: "41 10 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: update
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+      changed: ${{ steps.release.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Find the release to follow
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/select-release.sh AdCodicem/AdCodicem.Pdf "$RUNNER_TEMP/release" >> "$GITHUB_OUTPUT"
+
+      # The signer is the workflow that publishes that kind of release, as AdCodicem.Pdf's SECURITY.md gives it.
+      - name: Download the files and check each against the release's attestation
+        if: steps.release.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+          VERSION: ${{ steps.release.outputs.version }}
+        working-directory: ${{ runner.temp }}/release
+        run: |
+          set -euo pipefail
+          files=("adpdf-$VERSION-osx-arm64" "adpdf-$VERSION-linux-x64" NOTICE LICENSE-arlington-pdf-model
+            LICENSE-dotnet.txt THIRD-PARTY-NOTICES-dotnet.txt)
+          patterns=()
+          for file in "${files[@]}"; do patterns+=(--pattern "$file"); done
+          gh release download "$TAG" --repo AdCodicem/AdCodicem.Pdf "${patterns[@]}"
+          case "$TAG" in
+            v*) signer=(--signer-workflow AdCodicem/AdCodicem.Pdf/.github/workflows/release.yml --source-ref refs/heads/main) ;;
+            preview/*) signer=(--signer-workflow AdCodicem/AdCodicem.Pdf/.github/workflows/preview.yml) ;;
+            *) echo "::error::No signer known for a release tagged $TAG." >&2; exit 1 ;;
+          esac
+          for file in "${files[@]}"; do
+            gh attestation verify "$file" --repo AdCodicem/AdCodicem.Pdf "${signer[@]}"
+          done
+
+      - name: Render the formula
+        if: steps.release.outputs.changed == 'true'
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/formula"
+          scripts/render-formula.sh "$RUNNER_TEMP/release" "$VERSION" > "$RUNNER_TEMP/formula/adpdf.rb"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.release.outputs.changed == 'true'
+        with:
+          name: formula
+          path: ${{ runner.temp }}/formula/adpdf.rb
+          if-no-files-found: error
+
+  # Installs the formula as a user would, from the release's URLs. On macOS it also checks what Homebrew's own pages
+  # leave unsaid: that a formula's download is not quarantined, so Gatekeeper never assesses the unnotarized executable.
+  test:
+    needs: render
+    if: needs.render.outputs.changed == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: formula
+          path: Formula
+
+      - name: Install, test and audit the formula
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_ANALYTICS: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Linux ]]; then eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"; fi
+          tap="$(brew --repository)/Library/Taps/adcodicem/homebrew-tap"
+          mkdir -p "$tap"
+          cp -R "$GITHUB_WORKSPACE/." "$tap/"
+          brew install --formula adcodicem/tap/adpdf
+          brew test adcodicem/tap/adpdf
+          # Advice for a tap's formula, not a gate: what decides is that it installs, runs and is not quarantined.
+          brew audit --formula adcodicem/tap/adpdf || echo "::warning::brew audit has findings on the formula; see above."
+          executable="$(brew --prefix)/bin/adpdf"
+          "$executable" --version
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            if xattr -p com.apple.quarantine "$executable" > /dev/null 2>&1; then
+              echo "::error::Homebrew quarantined $executable: Gatekeeper would refuse it." >&2
+              exit 1
+            fi
+            codesign --verify --verbose "$executable"
+          fi
+
+  publish:
+    needs: [render, test]
+    if: needs.render.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      # Commits the formula to main.
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: formula
+          path: Formula
+
+      - name: Commit the formula
+        env:
+          VERSION: ${{ needs.render.outputs.version }}
+          TAG: ${{ needs.render.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/adpdf.rb
+          git commit -m "adpdf $VERSION" -m "From AdCodicem/AdCodicem.Pdf's release $TAG."
+          git push origin HEAD:main
