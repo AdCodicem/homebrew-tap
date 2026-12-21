@@ -101,6 +101,8 @@ jobs:
 
       - name: Install, test and audit the formula
         env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.render.outputs.tag }}
           HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_ANALYTICS: "1"
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
@@ -118,6 +120,13 @@ jobs:
           brew audit --formula adcodicem/tap/adpdf || echo "::warning::brew audit has findings on the formula; see above."
           executable="$(brew --prefix)/bin/adpdf"
           "$executable" --version
+          # The file installed is the release's, unchanged: what AdCodicem.Pdf's SECURITY.md has a user check.
+          case "$TAG" in
+            v*) signer=(--signer-workflow AdCodicem/AdCodicem.Pdf/.github/workflows/release.yml --source-ref refs/heads/main) ;;
+            preview/*) signer=(--signer-workflow AdCodicem/AdCodicem.Pdf/.github/workflows/preview.yml) ;;
+            *) echo "::error::No signer known for a release tagged $TAG." >&2; exit 1 ;;
+          esac
+          gh attestation verify "$executable" --repo AdCodicem/AdCodicem.Pdf "${signer[@]}"
           if [[ "$RUNNER_OS" == macOS ]]; then
             if xattr -p com.apple.quarantine "$executable" > /dev/null 2>&1; then
               echo "::error::Homebrew quarantined $executable: Gatekeeper would refuse it." >&2
