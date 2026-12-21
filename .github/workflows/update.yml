@@ -113,6 +113,8 @@ jobs:
           brew install --formula adcodicem/tap/adpdf
           brew test adcodicem/tap/adpdf
           # Advice for a tap's formula, not a gate: what decides is that it installs, runs and is not quarantined.
+          # It reports `url` and `sha256` within `on_macos` and `on_linux`: homebrew/core builds from source, one URL
+          # for every system, where this formula installs the executable built for each.
           brew audit --formula adcodicem/tap/adpdf || echo "::warning::brew audit has findings on the formula; see above."
           executable="$(brew --prefix)/bin/adpdf"
           "$executable" --version

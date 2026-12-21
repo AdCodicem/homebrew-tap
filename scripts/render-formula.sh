@@ -41,9 +41,9 @@ for notice in NOTICE LICENSE-arlington-pdf-model LICENSE-dotnet.txt THIRD-PARTY-
 done
 
 cat <<RUBY
-# Written by the update workflow (.github/workflows/update.yml) from AdCodicem.Pdf's release of adpdf $version: every
-# file it names was checked against the build provenance attestation of that release. A change made here by hand is
-# overwritten by the next release.
+# Written by the update workflow (.github/workflows/update.yml) from AdCodicem.Pdf's release of adpdf
+# $version: every file it names was checked against the build provenance attestation of that release.
+# A change made here by hand is overwritten by the next release.
 class Adpdf < Formula
   desc "Read, validate, repair, merge and split PDF documents"
   homepage "https://adcodicem.github.io/AdCodicem.Pdf/"
