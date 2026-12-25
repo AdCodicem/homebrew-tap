@@ -1,12 +1,13 @@
 name: update
 
 # Keeps Formula/adpdf.rb on the AdCodicem.Pdf release it follows: the latest stable release once one exists, the latest
-# preview before that. Each day, and on demand, it downloads the release's executables and notices and checks each one
+# preview before that. Every six hours, and on demand, it downloads the release's executables and notices and checks each one
 # against the build provenance attestation the release carries. It then renders the formula, installs and tests it on
 # macOS Arm64 and Linux x64, and commits it to main. Nothing is committed unless every step passes.
 on:
   schedule:
-    - cron: "41 10 * * *"
+    # A run that GitHub gives no macOS Arm64 machine publishes nothing; the next one tries again.
+    - cron: "41 4,10,16,22 * * *"
   workflow_dispatch:
 
 permissions: {}
