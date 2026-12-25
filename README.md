@@ -21,7 +21,7 @@ It is the same file that `dotnet tool install AdCodicem.Pdf.Tool` installs there
 [Install the tool](https://adcodicem.github.io/AdCodicem.Pdf/docs/guides/installing-the-tool) says.
 
 The formula follows the latest stable release of AdCodicem.Pdf, or the latest preview while there is none.
-[`update`](.github/workflows/update.yml) writes it each day. The workflow:
+[`update`](.github/workflows/update.yml) writes it every six hours. The workflow:
 
 - checks every file against the build provenance attestation of the release;
 - pins each download to that file's SHA-256;
